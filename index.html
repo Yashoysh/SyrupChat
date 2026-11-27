@@ -16,8 +16,17 @@
 </head>
 <body class="bg-black text-zinc-100 h-dvh flex flex-col overflow-hidden select-none sm:select-auto">
 
-  <!-- Mandatory Google Login Gate -->
-  <div id="login-screen" class="fixed inset-0 z-50 bg-black flex items-center justify-center p-4">
+  <!-- Initial Connecting Screen (Prevents Login Screen Flash) -->
+  <div id="connecting-screen" class="fixed inset-0 z-50 bg-black flex items-center justify-center p-4">
+    <div class="w-full max-w-xs bg-zinc-950 border border-zinc-800 rounded-2xl p-8 text-center shadow-2xl flex flex-col items-center">
+      <div class="w-9 h-9 rounded-full border-2 border-zinc-800 border-t-yellow-500 animate-spin mb-4"></div>
+      <div class="text-sm font-bold text-yellow-500 tracking-wide">Connecting to SyrupChat...</div>
+      <p class="text-xs text-zinc-500 mt-1">Checking session status</p>
+    </div>
+  </div>
+
+  <!-- Mandatory Google Login Gate (Hidden until auth check finishes) -->
+  <div id="login-screen" class="fixed inset-0 z-50 bg-black hidden items-center justify-center p-4">
     <div class="w-full max-w-sm bg-zinc-950 border border-zinc-800 rounded-2xl p-8 text-center shadow-2xl">
       <div class="inline-block px-3 py-1 rounded-full bg-yellow-600/20 border border-yellow-600/40 text-yellow-500 text-xs font-semibold tracking-wide mb-4">
         #GENERAL
@@ -287,7 +296,7 @@
         </button>
 
         <textarea id="message-input" rows="1" autocomplete="off"
-          placeholder="Message #General... (: emoji, @ mention, /poll 10m Title [A, B])"
+          placeholder="Message #General... (^B[bold] ^I[italic] ^U[underline] ^S[strike])"
           class="flex-1 min-w-0 bg-zinc-900 text-zinc-100 placeholder-zinc-500 text-sm rounded-xl px-4 py-2.5 border border-zinc-800 focus:outline-none focus:border-yellow-600 resize-none max-h-36 overflow-y-auto leading-5"></textarea>
 
         <button type="submit" id="send-btn"
@@ -414,6 +423,7 @@
     provider.setCustomParameters({ prompt: "select_account" });
 
     // DOM Elements
+    const connectingScreen = document.getElementById("connecting-screen");
     const loginScreen = document.getElementById("login-screen");
     const workspaceWrapper = document.getElementById("workspace-wrapper");
     const googleLoginBtn = document.getElementById("google-login-btn");
@@ -1242,7 +1252,9 @@
           adminControls.classList.remove("flex");
         }
 
+        connectingScreen.classList.add("hidden");
         loginScreen.classList.add("hidden");
+        loginScreen.classList.remove("flex");
         workspaceWrapper.classList.remove("hidden");
         workspaceWrapper.classList.add("flex");
 
@@ -1256,9 +1268,11 @@
         currentAvatarUrl = "";
         hasCustomName = false;
         isAdmin = false;
-        loginScreen.classList.remove("hidden");
+        connectingScreen.classList.add("hidden");
         workspaceWrapper.classList.add("hidden");
         workspaceWrapper.classList.remove("flex");
+        loginScreen.classList.remove("hidden");
+        loginScreen.classList.add("flex");
       }
     });
 
@@ -1662,16 +1676,35 @@
       }
     }
 
+    // =========================================================
+    // RICH TEXT FORMATTER (^I[], ^B[], ^U[], ^S[] + @mentions)
+    // =========================================================
+    function applyCustomRichTags(escapedStr) {
+      let result = escapedStr;
+      let prev;
+      // Loop allows nested tags like ^B[^I[bold italic]]
+      do {
+        prev = result;
+        result = result
+          .replace(/\^B\[([^\[\]]*)\]/g, '<strong class="font-bold">$1</strong>')
+          .replace(/\^I\[([^\[\]]*)\]/g, '<em class="italic">$1</em>')
+          .replace(/\^U\[([^\[\]]*)\]/g, '<span class="underline underline-offset-2">$1</span>')
+          .replace(/\^S\[([^\[\]]*)\]/g, '<del class="line-through opacity-80">$1</del>');
+      } while (result !== prev);
+      return result;
+    }
+
     function formatMessageHTML(rawText, isMe, isWhisper = false, isPinkReply = false) {
       const escaped = escapeHTML(rawText);
+      const formatted = applyCustomRichTags(escaped);
       const colorClass = isWhisper
         ? "text-purple-300 font-bold"
         : isPinkReply
         ? "text-pink-300 font-bold"
         : isMe
-        ? "text-white font-bold"
-        : "text-yellow-500 font-semibold";
-      return escaped.replace(/(^|\s)(@[^\s@]+)/g, `$1<span class="${colorClass}">$2</span>`);
+        ? "text-yellow-200 font-bold underline decoration-yellow-400/60"
+        : "text-yellow-400 font-semibold";
+      return formatted.replace(/(^|\s)(@[^\s@<]+)/g, `$1<span class="${colorClass}">$2</span>`);
     }
 
     function renderMessage(id, msg, stickToBottom = true) {
@@ -1733,8 +1766,8 @@
           : isPinkReply
           ? "text-pink-400"
           : isMe
-          ? "text-yellow-500"
-          : "text-zinc-300"
+          ? "text-yellow-400"
+          : "text-white"
       }`;
       nameBtn.onclick = () => {
         insertAtCursor(`@${msg.name} `);
@@ -1822,7 +1855,7 @@
 
       meta.appendChild(actionsWrap);
 
-      // Bubble Styling
+      // Bubble Styling (High-Contrast Yellow Outline/Text for Self, White Outline/Text for Others)
       const bubble = document.createElement("div");
       if (isPoll) {
         bubble.className =
@@ -1835,13 +1868,13 @@
           "max-w-[80%] sm:max-w-[70%] rounded-xl px-4 py-2.5 text-sm break-words bg-pink-950/90 text-pink-100 border border-pink-500/70 shadow-[0_0_15px_rgba(236,72,153,0.18)]";
       } else if (isMe) {
         bubble.className =
-          "max-w-[80%] sm:max-w-[70%] rounded-xl px-4 py-2.5 text-sm break-words bg-yellow-600 text-black font-medium";
+          "max-w-[80%] sm:max-w-[70%] rounded-xl px-4 py-2.5 text-sm break-words bg-yellow-950/35 text-yellow-300 border border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.12)]";
       } else if (mentionsMe) {
         bubble.className =
-          "max-w-[80%] sm:max-w-[70%] rounded-xl px-4 py-2.5 text-sm break-words bg-zinc-900 text-zinc-100 border border-yellow-500/70 shadow-[0_0_12px_rgba(234,179,8,0.12)]";
+          "max-w-[80%] sm:max-w-[70%] rounded-xl px-4 py-2.5 text-sm break-words bg-zinc-950 text-white border border-yellow-400 shadow-[0_0_14px_rgba(250,204,21,0.22)]";
       } else {
         bubble.className =
-          "max-w-[80%] sm:max-w-[70%] rounded-xl px-4 py-2.5 text-sm break-words bg-zinc-900 text-zinc-100 border border-zinc-800";
+          "max-w-[80%] sm:max-w-[70%] rounded-xl px-4 py-2.5 text-sm break-words bg-zinc-950 text-white border border-white";
       }
 
       if (isWhisper) {
@@ -1860,13 +1893,13 @@
         quoteBox.title = "Jump to original message";
         quoteBox.className = isPinkReply
           ? "w-full text-left flex items-center gap-1.5 text-[11px] text-pink-200 bg-pink-900/50 hover:bg-pink-900/80 border-l-2 border-pink-400 rounded-r px-2.5 py-1 mb-1.5 transition cursor-pointer"
-          : "w-full text-left flex items-center gap-1.5 text-[11px] text-zinc-400 bg-zinc-950/70 hover:bg-zinc-800/80 border-l-2 border-zinc-600 rounded-r px-2.5 py-1 mb-1.5 transition cursor-pointer";
+          : "w-full text-left flex items-center gap-1.5 text-[11px] text-zinc-300 bg-zinc-900/90 hover:bg-zinc-800 border-l-2 border-white rounded-r px-2.5 py-1 mb-1.5 transition cursor-pointer";
         quoteBox.innerHTML = `
-          <svg class="w-3 h-3 ${isPinkReply ? "text-pink-300" : "text-zinc-400"} shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <svg class="w-3 h-3 ${isPinkReply ? "text-pink-300" : "text-white"} shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <polyline points="9 14 4 9 9 4"></polyline>
             <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
           </svg>
-          <span class="font-bold ${isPinkReply ? "text-pink-300" : "text-zinc-300"} shrink-0">@${escapeHTML(msg.replyTo.name)}</span>
+          <span class="font-bold ${isPinkReply ? "text-pink-300" : "text-white"} shrink-0">@${escapeHTML(msg.replyTo.name)}</span>
           <span class="truncate opacity-85">${escapeHTML(msg.replyTo.text || "")}</span>
         `;
         quoteBox.onclick = () => {
@@ -1992,7 +2025,7 @@
       if (msg.image || msg.imageChunkGroupId) {
         const img = document.createElement("img");
         img.alt = "Uploaded image";
-        img.className = "max-h-72 max-w-full rounded-lg mb-1.5 cursor-zoom-in border border-black/20 object-contain";
+        img.className = "max-h-72 max-w-full rounded-lg mb-1.5 cursor-zoom-in border border-zinc-800 object-contain";
         img.onload = () => {
           if (stickToBottom) {
             scrollToBottom(false);
@@ -2027,13 +2060,13 @@
         fileCard.type = "button";
         fileCard.className = `w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-lg mb-1.5 border transition cursor-pointer ${
           isMe && !isWhisper && !isPinkReply && !isPoll
-            ? "bg-black/15 border-black/25 text-black hover:bg-black/25"
-            : "bg-zinc-950/80 border-zinc-700 text-zinc-100 hover:border-yellow-500"
+            ? "bg-yellow-950/60 border-yellow-500/60 text-yellow-200 hover:border-yellow-400"
+            : "bg-zinc-900 border-white/50 text-white hover:border-white"
         }`;
 
         const statusLabelId = `file_status_${id}`;
         fileCard.innerHTML = `
-          <svg class="w-4 h-4 shrink-0 ${isMe && !isWhisper && !isPinkReply && !isPoll ? "text-black" : "text-yellow-500"}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <svg class="w-4 h-4 shrink-0 ${isMe && !isWhisper && !isPinkReply && !isPoll ? "text-yellow-400" : "text-white"}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
           </svg>
