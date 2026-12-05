@@ -102,25 +102,30 @@
   <div id="room-info-modal" class="fixed inset-0 z-50 bg-black/80 hidden items-center justify-center p-4">
     <div class="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-2xl p-5 shadow-2xl flex flex-col max-h-[85vh]">
       <div class="flex items-center justify-between mb-3 shrink-0">
-        <div>
-          <h2 id="room-info-title" class="text-base font-bold text-yellow-500">#General</h2>
+        <div class="min-w-0 pr-2">
+          <h2 id="room-info-title" class="text-base font-bold text-yellow-500 truncate">#General</h2>
           <p id="room-info-subtitle" class="text-[11px] text-zinc-400">Room Members & Settings</p>
         </div>
-        <button id="close-room-info-modal" class="text-zinc-400 hover:text-white text-sm cursor-pointer p-1">✕</button>
+        <button id="close-room-info-modal" type="button" class="text-zinc-400 hover:text-white text-sm cursor-pointer p-1 shrink-0">✕</button>
       </div>
 
-      <!-- Host Rename Section -->
-      <div id="host-rename-box" class="hidden mb-4 p-3 rounded-xl bg-zinc-900/70 border border-zinc-800 shrink-0">
-        <label class="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">Rename Room (Host)</label>
+      <!-- Editable Room Name Box (Visible to Room Host & Admins) -->
+      <form id="host-rename-box" class="hidden mb-4 p-3 rounded-xl bg-zinc-900/80 border border-yellow-600/30 shrink-0">
+        <label for="rename-room-input" class="block text-[11px] font-semibold text-yellow-500 uppercase tracking-wider mb-1.5">
+          Change Room Name
+        </label>
         <div class="flex gap-2">
-          <input id="rename-room-input" type="text" maxlength="32"
-            class="flex-1 bg-zinc-950 text-zinc-100 text-xs rounded-lg px-3 py-2 border border-zinc-700 focus:outline-none focus:border-yellow-500" />
-          <button id="save-room-name-btn" type="button"
-            class="px-3 py-2 rounded-lg bg-yellow-600 hover:bg-yellow-500 text-black font-semibold text-xs cursor-pointer shrink-0">
+          <div class="flex-1 flex items-center bg-zinc-950 rounded-lg border border-zinc-700 focus-within:border-yellow-500 px-2.5">
+            <span class="text-yellow-500 font-bold text-xs mr-1">#</span>
+            <input id="rename-room-input" type="text" maxlength="32" required placeholder="Enter new room name..."
+              class="w-full bg-transparent text-zinc-100 text-xs py-2 focus:outline-none" />
+          </div>
+          <button id="save-room-name-btn" type="submit"
+            class="px-3.5 py-2 rounded-lg bg-yellow-600 hover:bg-yellow-500 text-black font-semibold text-xs cursor-pointer shrink-0">
             Save
           </button>
         </div>
-      </div>
+      </form>
 
       <div class="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-2 shrink-0">
         Members (<span id="room-members-count">0</span>)
@@ -147,7 +152,7 @@
         <h2 class="text-sm font-bold text-emerald-400 uppercase tracking-wider">Invite to <span id="invite-modal-room-name">#Room</span></h2>
         <button id="close-invite-modal" class="text-zinc-400 hover:text-white text-sm cursor-pointer">✕</button>
       </div>
-      <p class="text-xs text-zinc-400 mb-3">Posts a green invite card with an <strong class="text-emerald-300">Accept</strong> button and notifies the user.</p>
+      <p class="text-xs text-zinc-400 mb-3">Sends a green invite card with an <strong class="text-emerald-300">Accept</strong> button directly to your friend's DM.</p>
 
       <form id="invite-gmail-form" class="flex gap-2 mb-4">
         <input id="invite-gmail-input" type="email" required placeholder="Friend's Gmail (e.g. alex@gmail.com)"
@@ -251,7 +256,7 @@
           </button>
 
           <!-- People+ Invite Button right next to #Name -->
-          <button id="invite-people-btn" type="button" title="Invite someone to this room"
+          <button id="invite-people-btn" type="button" title="Invite someone to this room via DM"
             class="p-1.5 rounded-lg bg-zinc-900 hover:bg-emerald-950/70 text-emerald-400 border border-zinc-800 hover:border-emerald-500/60 transition cursor-pointer shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
               <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
@@ -732,6 +737,8 @@
 
     // Room & Social State
     let currentRoomId = "general";
+    let generalRoomName = "General";
+    let generalKickedUids = [];
     let customRoomsMap = {};
     let friendDocs = [];
     let roomInvites = [];
@@ -775,10 +782,10 @@
       if (currentRoomId === "general") {
         return {
           id: "general",
-          name: "General",
+          name: generalRoomName,
           hostUid: null,
           isDm: false,
-          members: Object.keys(knownUsers)
+          members: Object.keys(knownUsers).filter((uid) => !generalKickedUids.includes(uid))
         };
       }
       return customRoomsMap[currentRoomId] || {
@@ -791,7 +798,7 @@
     }
 
     function getRoomDisplayName(room) {
-      if (!room) return "General";
+      if (!room) return generalRoomName;
       if (room.isDm && Array.isArray(room.members) && currentUser) {
         const otherUid = room.members.find((u) => u !== currentUser.uid) || currentUser.uid;
         const otherUser = knownUsers[otherUid];
@@ -1645,7 +1652,7 @@
       roomsListEl.innerHTML = "";
 
       const allRooms = [
-        { id: "general", name: "General", isDm: false },
+        { id: "general", name: generalRoomName, isDm: false },
         ...Object.values(customRoomsMap).filter((r) => !r.isDm)
       ];
 
@@ -1710,7 +1717,7 @@
         });
         closeCreateRoom();
         switchRoom(docRef.id);
-        showCommandNotice(`Created #${roomName}! Click #${roomName} or People+ to invite friends.`);
+        showCommandNotice(`Created #${roomName}! Click #${roomName} or People+ to invite friends via DM.`);
       } catch (err) {
         console.error("Create room error:", err);
         showCommandNotice("Could not create room. Check Firestore Rules.");
@@ -1948,7 +1955,11 @@
     async function acceptRoomInvite(roomId, roomName, inviteDocId = null) {
       if (!currentUser || !roomId) return;
       try {
-        if (roomId !== "general") {
+        if (roomId === "general") {
+          await setDoc(doc(db, "settings", "general"), {
+            kickedUids: arrayRemove(currentUser.uid)
+          }, { merge: true });
+        } else {
           await updateDoc(doc(db, "rooms", roomId), {
             members: arrayUnion(currentUser.uid),
             [`memberNames.${currentUser.uid}`]: getActiveDisplayName()
@@ -1966,7 +1977,7 @@
     }
 
     // =========================================================
-    // INVITE MODAL (PEOPLE+ ICON AT RIGHT OF #NAME)
+    // INVITE MODAL (PEOPLE+ ICON AT RIGHT OF #NAME -> SENT TO DM)
     // =========================================================
     invitePeopleBtn.addEventListener("click", () => {
       const room = getCurrentRoomObj();
@@ -2029,24 +2040,90 @@
       inviteGmailInput.value = "";
     });
 
+    async function getOrCreateDmRoomId(targetEmail, targetDisplayName) {
+      if (!currentUser) return null;
+      const cleanEmail = targetEmail.trim().toLowerCase();
+
+      let targetUid = null;
+      const matchedUser = Object.values(knownUsers).find(
+        (u) => (u.email || "").toLowerCase() === cleanEmail
+      );
+      if (matchedUser?.uid) {
+        targetUid = matchedUser.uid;
+      } else {
+        const friendMatch = friendDocs.find(
+          (f) => Array.isArray(f.emails) && f.emails.includes(cleanEmail)
+        );
+        if (friendMatch) {
+          targetUid = friendMatch.fromEmail === cleanEmail ? friendMatch.fromUid : friendMatch.toUid;
+        }
+      }
+
+      if (!targetUid) return null;
+
+      const existingDm = Object.values(customRoomsMap).find(
+        (r) =>
+          r.isDm &&
+          Array.isArray(r.members) &&
+          r.members.includes(currentUser.uid) &&
+          r.members.includes(targetUid)
+      );
+      if (existingDm) return existingDm.id;
+
+      const pairKey = [currentUser.uid, targetUid].sort().join("_");
+      const dmRoomId = `dm_${pairKey}`;
+      const resolvedName = matchedUser?.name || targetDisplayName || cleanEmail.split("@")[0];
+
+      await setDoc(
+        doc(db, "rooms", dmRoomId),
+        {
+          name: `${getActiveDisplayName()} & ${resolvedName}`,
+          isDm: true,
+          hostUid: null,
+          members: [currentUser.uid, targetUid],
+          memberNames: {
+            [currentUser.uid]: getActiveDisplayName(),
+            [targetUid]: resolvedName
+          },
+          createdAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+
+      return dmRoomId;
+    }
+
     async function sendRoomInviteToEmail(targetEmail, targetDisplayName) {
       if (!currentUser) return;
+      const cleanEmail = targetEmail.trim().toLowerCase();
+      if (cleanEmail === (currentUser.email || "").toLowerCase()) {
+        showCommandNotice("You are already in this room.");
+        return;
+      }
+
       const room = getCurrentRoomObj();
       const roomName = getRoomDisplayName(room);
 
       try {
+        const dmRoomId = await getOrCreateDmRoomId(cleanEmail, targetDisplayName);
+        if (!dmRoomId) {
+          showCommandNotice("That user must sign into SyrupChat at least once before you can DM them an invite.");
+          return;
+        }
+
         const invDoc = await addDoc(collection(db, "roomInvites"), {
           roomId: currentRoomId,
           roomName,
           fromUid: currentUser.uid,
           fromName: getActiveDisplayName(),
-          toEmail: targetEmail.toLowerCase(),
+          toEmail: cleanEmail,
           status: "pending",
           createdAt: serverTimestamp()
         });
 
+        // Post the green invite block directly inside the friend's DM (not in the current room)
         await addDoc(collection(db, "messages"), {
-          roomId: currentRoomId,
+          roomId: dmRoomId,
           uid: currentUser.uid,
           email: currentUser.email || "",
           name: getActiveDisplayName(),
@@ -2056,15 +2133,15 @@
             inviteDocId: invDoc.id,
             roomId: currentRoomId,
             roomName,
-            targetEmail: targetEmail.toLowerCase(),
-            targetName: targetDisplayName || targetEmail
+            targetEmail: cleanEmail,
+            targetName: targetDisplayName || cleanEmail
           },
           createdAt: serverTimestamp()
         });
 
         inviteModal.classList.add("hidden");
         inviteModal.classList.remove("flex");
-        scrollToBottom(true);
+        showCommandNotice(`Sent invite for #${roomName} to ${targetDisplayName || cleanEmail}'s DM!`);
       } catch (err) {
         console.error("Invite failed:", err);
         showCommandNotice("Could not send room invite.");
@@ -2072,7 +2149,7 @@
     }
 
     // =========================================================
-    // CLICKABLE #ROOMNAME -> MEMBERS LIST & HOST OPERATIONS
+    // CLICKABLE #ROOMNAME -> MEMBERS LIST, RENAME & KICK
     // =========================================================
     roomHeaderBtn.addEventListener("click", () => {
       renderRoomInfoModal();
@@ -2085,17 +2162,39 @@
       roomInfoModal.classList.remove("flex");
     });
 
-    saveRoomNameBtn.addEventListener("click", async () => {
-      if (!amIHostOfCurrentRoom() && !isGlobalAdmin) return;
-      if (currentRoomId === "general") return;
+    hostRenameBox.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!canModerateCurrentRoom()) return;
+      const room = getCurrentRoomObj();
+      if (room.isDm) return;
+
       const nextName = renameRoomInput.value.trim().slice(0, 32);
       if (!nextName) return;
+
+      saveRoomNameBtn.disabled = true;
+      saveRoomNameBtn.textContent = "Saving...";
+
       try {
-        await updateDoc(doc(db, "rooms", currentRoomId), { name: nextName });
-        showCommandNotice(`Room renamed to #${nextName}`);
+        if (currentRoomId === "general") {
+          await setDoc(doc(db, "settings", "general"), { roomName: nextName }, { merge: true });
+          generalRoomName = nextName;
+        } else {
+          await updateDoc(doc(db, "rooms", currentRoomId), { name: nextName });
+          if (customRoomsMap[currentRoomId]) {
+            customRoomsMap[currentRoomId].name = nextName;
+          }
+        }
+
+        updateRoomHeaderUI();
+        renderRoomsSidebar();
         renderRoomInfoModal();
+        showCommandNotice(`Room renamed to #${nextName}`);
       } catch (err) {
+        console.error("Rename room error:", err);
         showCommandNotice("Could not rename room.");
+      } finally {
+        saveRoomNameBtn.disabled = false;
+        saveRoomNameBtn.textContent = "Save";
       }
     });
 
@@ -2142,7 +2241,7 @@
           ? "You are the Host of this room"
           : "Custom Chat Room";
 
-      if ((isHost || isGlobalAdmin) && currentRoomId !== "general" && !room.isDm) {
+      if (canMod && !room.isDm) {
         hostRenameBox.classList.remove("hidden");
         renameRoomInput.value = room.name || "";
       } else {
@@ -2162,7 +2261,7 @@
 
       let memberUids = [];
       if (currentRoomId === "general") {
-        memberUids = Object.keys(knownUsers);
+        memberUids = Object.keys(knownUsers).filter((uid) => !generalKickedUids.includes(uid));
       } else {
         memberUids = Array.isArray(room.members) ? [...room.members] : [];
       }
@@ -2207,7 +2306,7 @@
         `;
         row.appendChild(left);
 
-        // Host / Admin Actions (Host cannot kick or mute a Global Admin)
+        // Host / Admin Actions (Admin accounts cannot be kicked or muted)
         if (canMod && !targetIsMe && !targetIsAdmin && !room.isDm) {
           const actions = document.createElement("div");
           actions.className = "flex items-center gap-1.5 shrink-0";
@@ -2226,20 +2325,28 @@
           };
           actions.appendChild(muteBtn);
 
-          if (currentRoomId !== "general") {
-            const kickBtn = document.createElement("button");
-            kickBtn.type = "button";
-            kickBtn.textContent = "Kick";
-            kickBtn.className = "text-[11px] px-2 py-1 rounded-lg bg-red-950/80 hover:bg-red-900 text-red-300 border border-red-800/70 font-semibold cursor-pointer";
-            kickBtn.onclick = async () => {
+          const kickBtn = document.createElement("button");
+          kickBtn.type = "button";
+          kickBtn.textContent = "Kick";
+          kickBtn.className = "text-[11px] px-2 py-1 rounded-lg bg-red-950/80 hover:bg-red-900 text-red-300 border border-red-800/70 font-semibold cursor-pointer";
+          kickBtn.onclick = async () => {
+            if (currentRoomId === "general") {
+              await setDoc(doc(db, "settings", "general"), {
+                kickedUids: arrayUnion(uid)
+              }, { merge: true });
+              generalKickedUids = [...new Set([...generalKickedUids, uid])];
+            } else {
               await updateDoc(doc(db, "rooms", currentRoomId), {
                 members: arrayRemove(uid)
               });
-              showCommandNotice(`Kicked ${name} from the room.`);
-              renderRoomInfoModal();
-            };
-            actions.appendChild(kickBtn);
-          }
+              if (customRoomsMap[currentRoomId]?.members) {
+                customRoomsMap[currentRoomId].members = customRoomsMap[currentRoomId].members.filter((m) => m !== uid);
+              }
+            }
+            showCommandNotice(`Kicked ${name} from the room.`);
+            renderRoomInfoModal();
+          };
+          actions.appendChild(kickBtn);
 
           row.appendChild(actions);
         }
@@ -2470,9 +2577,17 @@
     function updateInputAccess() {
       if (!currentUser) return;
       const amIMuted = Boolean(mutedUsersMap[currentUser.uid]);
+      const amIKickedFromGeneral = currentRoomId === "general" && generalKickedUids.includes(currentUser.uid);
       const immune = canModerateCurrentRoom();
 
-      if (!immune && amIMuted) {
+      if (!immune && amIKickedFromGeneral) {
+        messageForm.classList.add("hidden");
+        emojiDrawer.classList.add("hidden");
+        hideAutocomplete();
+        clearReply();
+        restrictedBanner.textContent = "You were kicked from this room.";
+        restrictedBanner.classList.remove("hidden");
+      } else if (!immune && amIMuted) {
         messageForm.classList.add("hidden");
         emojiDrawer.classList.add("hidden");
         hideAutocomplete();
@@ -2531,7 +2646,25 @@
       });
 
       const unsubSettings = onSnapshot(doc(db, "settings", roomId), (docSnap) => {
-        isRoomLocked = docSnap.exists() ? Boolean(docSnap.data().locked) : false;
+        const data = docSnap.exists() ? docSnap.data() : {};
+        isRoomLocked = Boolean(data.locked);
+
+        if (roomId === "general") {
+          generalRoomName = (data.roomName || "").trim() || "General";
+          generalKickedUids = Array.isArray(data.kickedUids) ? data.kickedUids : [];
+          updateRoomHeaderUI();
+          renderRoomsSidebar();
+
+          if (currentUser && !isGlobalAdmin && generalKickedUids.includes(currentUser.uid)) {
+            const fallbackRoom = Object.values(customRoomsMap).find((r) => !r.isDm);
+            if (fallbackRoom) {
+              showCommandNotice("You were kicked from #General.");
+              switchRoom(fallbackRoom.id);
+              return;
+            }
+          }
+        }
+
         if (isRoomLocked) {
           lockBadge.classList.remove("hidden");
           toggleLockBtn.textContent = "Unlock";
@@ -2885,7 +3018,7 @@
       if (isInvite) {
         const inv = msg.invite;
         const alreadyJoined =
-          inv.roomId === "general" ||
+          (inv.roomId === "general" && !generalKickedUids.includes(currentUser?.uid)) ||
           Boolean(customRoomsMap[inv.roomId]?.members?.includes(currentUser?.uid));
 
         bubble.innerHTML = `
