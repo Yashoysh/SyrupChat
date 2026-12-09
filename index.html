@@ -1990,26 +1990,14 @@
         `;
         info.onclick = () => openOrCreateDmWithFriend(friendEmail, liveUser?.uid || storedUid, friendName);
 
-        const btnsWrap = document.createElement("div");
-        btnsWrap.className = "flex items-center gap-1 shrink-0";
-
         const dmBtn = document.createElement("button");
         dmBtn.type = "button";
         dmBtn.textContent = "DM";
-        dmBtn.className = "text-[10px] px-2 py-1 rounded-lg bg-zinc-900 group-hover:bg-yellow-600 group-hover:text-black text-zinc-400 border border-zinc-800 font-semibold transition cursor-pointer";
+        dmBtn.className = "text-[10px] px-2 py-1 rounded-lg bg-zinc-900 group-hover:bg-yellow-600 group-hover:text-black text-zinc-400 border border-zinc-800 font-semibold transition cursor-pointer shrink-0";
         dmBtn.onclick = () => openOrCreateDmWithFriend(friendEmail, liveUser?.uid || storedUid, friendName);
 
-        const blockBtn = document.createElement("button");
-        blockBtn.type = "button";
-        blockBtn.textContent = "Block";
-        blockBtn.title = `Block ${friendName} & delete DM`;
-        blockBtn.className = "text-[10px] px-2 py-1 rounded-lg bg-zinc-900 hover:bg-red-950 text-zinc-500 hover:text-red-400 border border-zinc-800 hover:border-red-800/70 font-semibold transition cursor-pointer";
-        blockBtn.onclick = () => blockUserAndDeleteDm(liveUser?.uid || storedUid, friendEmail, friendName);
-
-        btnsWrap.appendChild(dmBtn);
-        btnsWrap.appendChild(blockBtn);
         row.appendChild(info);
-        row.appendChild(btnsWrap);
+        row.appendChild(dmBtn);
         friendsListEl.appendChild(row);
       });
 
