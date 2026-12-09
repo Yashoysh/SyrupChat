@@ -360,7 +360,7 @@
       <!-- Emoji Picker Drawer -->
       <div id="emoji-drawer" class="shrink-0 hidden mx-3 mb-2 p-3 bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl">
         <div class="flex items-center justify-between mb-2">
-          <input id="emoji-drawer-search" type="text" placeholder="Search emoji (e.g. smile, fire, gg)..."
+          <input id="emoji-drawer-search" type="text" placeholder="Search emoji (e.g. smile, flushed, gg)..."
             class="w-full bg-zinc-900 text-zinc-100 placeholder-zinc-500 text-xs rounded-lg px-3 py-1.5 border border-zinc-800 focus:outline-none focus:border-yellow-600" />
         </div>
         <div id="emoji-grid" class="grid grid-cols-8 sm:grid-cols-10 gap-1 max-h-40 overflow-y-auto text-xl"></div>
@@ -687,6 +687,7 @@
     const currentRoomTitleEl = document.getElementById("current-room-title");
     const hostBadgeEl = document.getElementById("host-badge");
     const invitePeopleBtn = document.getElementById("invite-people-btn");
+    const blockDmBtn = document.getElementById("block-dm-btn");
     const roomInfoModal = document.getElementById("room-info-modal");
     const closeRoomInfoModal = document.getElementById("close-room-info-modal");
     const roomInfoTitle = document.getElementById("room-info-title");
@@ -1616,13 +1617,15 @@
 
       if (room.isDm) {
         invitePeopleBtn.classList.add("hidden");
+        blockDmBtn.classList.remove("hidden");
       } else {
         invitePeopleBtn.classList.remove("hidden");
+        blockDmBtn.classList.add("hidden");
       }
     }
 
     // =========================================================
-    // SOCIAL: ROOMS, FRIENDS BY GMAIL & ROOM INVITES
+    // SOCIAL: ROOMS, FRIENDS BY GMAIL, BLOCKING & ROOM INVITES
     // =========================================================
     function startSocialAndRoomsListeners() {
       const roomsQ = query(collection(db, "rooms"), where("members", "array-contains", currentUser.uid));
@@ -1752,7 +1755,9 @@
       const existing = friendDocs.find((f) => Array.isArray(f.emails) && f.emails.includes(targetEmail));
       if (existing) {
         showCommandNotice(
-          existing.status === "accepted"
+          existing.status === "blocked"
+            ? `Cannot add ${targetEmail} because one of you has blocked the other.`
+            : existing.status === "accepted"
             ? `${targetEmail} is already in your friends list.`
             : `A friend request with ${targetEmail} is already pending.`
         );
@@ -1782,8 +1787,83 @@
       }
     });
 
+    async function blockUserAndDeleteDm(targetUid, targetEmail, targetName) {
+      if (!currentUser) return;
+      const cleanEmail = (targetEmail || "").trim().toLowerCase();
+      const myEmail = (currentUser.email || "").toLowerCase();
+
+      try {
+        const pairIds = new Set();
+        if (targetUid) {
+          pairIds.add(`dm_${[currentUser.uid, targetUid].sort().join("_")}`);
+        }
+        Object.values(customRoomsMap).forEach((r) => {
+          if (r.isDm && Array.isArray(r.members) && targetUid && r.members.includes(targetUid)) {
+            pairIds.add(r.id);
+          }
+        });
+
+        for (const dmId of pairIds) {
+          await deleteDoc(doc(db, "rooms", dmId)).catch(() => {});
+          const msgsSnap = await getDocs(query(collection(db, "messages"), where("roomId", "==", dmId))).catch(() => null);
+          if (msgsSnap) {
+            await Promise.all(msgsSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+          }
+        }
+
+        const existingFriend = friendDocs.find(
+          (f) => Array.isArray(f.emails) && cleanEmail && f.emails.includes(cleanEmail)
+        );
+        if (existingFriend) {
+          await updateDoc(doc(db, "friends", existingFriend.id), {
+            status: "blocked",
+            blockedBy: currentUser.uid
+          });
+        } else if (cleanEmail) {
+          await addDoc(collection(db, "friends"), {
+            emails: [myEmail, cleanEmail],
+            fromUid: currentUser.uid,
+            fromEmail: myEmail,
+            fromName: getActiveDisplayName(),
+            toUid: targetUid || null,
+            toEmail: cleanEmail,
+            toName: targetName || cleanEmail.split("@")[0],
+            status: "blocked",
+            blockedBy: currentUser.uid,
+            createdAt: serverTimestamp()
+          });
+        }
+
+        if (pairIds.has(currentRoomId)) {
+          switchRoom("general");
+        }
+        showCommandNotice(`Blocked ${targetName || cleanEmail} and deleted DM.`);
+      } catch (err) {
+        console.error("Block failed:", err);
+        showCommandNotice("Could not block user.");
+      }
+    }
+
+    blockDmBtn.addEventListener("click", async () => {
+      const room = getCurrentRoomObj();
+      if (!room.isDm || !currentUser) return;
+      const otherUid = room.members.find((u) => u !== currentUser.uid);
+      const otherUser = otherUid ? knownUsers[otherUid] : null;
+      const otherName = otherUser?.name || room.memberNames?.[otherUid] || "User";
+      const otherEmail = otherUser?.email || "";
+      await blockUserAndDeleteDm(otherUid, otherEmail, otherName);
+    });
+
     async function openOrCreateDmWithFriend(friendEmail, friendUid, friendName) {
       if (!currentUser) return;
+
+      const isBlocked = friendDocs.some(
+        (f) => f.status === "blocked" && Array.isArray(f.emails) && f.emails.includes((friendEmail || "").toLowerCase())
+      );
+      if (isBlocked) {
+        showCommandNotice("You cannot DM a blocked user.");
+        return;
+      }
 
       let targetUid = friendUid;
       if (!targetUid) {
@@ -1910,14 +1990,26 @@
         `;
         info.onclick = () => openOrCreateDmWithFriend(friendEmail, liveUser?.uid || storedUid, friendName);
 
+        const btnsWrap = document.createElement("div");
+        btnsWrap.className = "flex items-center gap-1 shrink-0";
+
         const dmBtn = document.createElement("button");
         dmBtn.type = "button";
         dmBtn.textContent = "DM";
-        dmBtn.className = "text-[10px] px-2 py-1 rounded-lg bg-zinc-900 group-hover:bg-yellow-600 group-hover:text-black text-zinc-400 border border-zinc-800 font-semibold transition cursor-pointer shrink-0";
+        dmBtn.className = "text-[10px] px-2 py-1 rounded-lg bg-zinc-900 group-hover:bg-yellow-600 group-hover:text-black text-zinc-400 border border-zinc-800 font-semibold transition cursor-pointer";
         dmBtn.onclick = () => openOrCreateDmWithFriend(friendEmail, liveUser?.uid || storedUid, friendName);
 
+        const blockBtn = document.createElement("button");
+        blockBtn.type = "button";
+        blockBtn.textContent = "Block";
+        blockBtn.title = `Block ${friendName} & delete DM`;
+        blockBtn.className = "text-[10px] px-2 py-1 rounded-lg bg-zinc-900 hover:bg-red-950 text-zinc-500 hover:text-red-400 border border-zinc-800 hover:border-red-800/70 font-semibold transition cursor-pointer";
+        blockBtn.onclick = () => blockUserAndDeleteDm(liveUser?.uid || storedUid, friendEmail, friendName);
+
+        btnsWrap.appendChild(dmBtn);
+        btnsWrap.appendChild(blockBtn);
         row.appendChild(info);
-        row.appendChild(dmBtn);
+        row.appendChild(btnsWrap);
         friendsListEl.appendChild(row);
       });
 
@@ -2056,6 +2148,11 @@
       if (!currentUser) return null;
       const cleanEmail = targetEmail.trim().toLowerCase();
 
+      const isBlocked = friendDocs.some(
+        (f) => f.status === "blocked" && Array.isArray(f.emails) && f.emails.includes(cleanEmail)
+      );
+      if (isBlocked) return null;
+
       let targetUid = null;
       const matchedUser = Object.values(knownUsers).find(
         (u) => (u.email || "").toLowerCase() === cleanEmail
@@ -2119,7 +2216,7 @@
       try {
         const dmRoomId = await getOrCreateDmRoomId(cleanEmail, targetDisplayName);
         if (!dmRoomId) {
-          showCommandNotice("That user must sign into SyrupChat at least once before you can DM them an invite.");
+          showCommandNotice("Cannot invite this user (blocked or hasn't signed into SyrupChat yet).");
           return;
         }
 
@@ -2133,7 +2230,6 @@
           createdAt: serverTimestamp()
         });
 
-        // Post the green invite block directly inside the friend's DM (not in the current room)
         await addDoc(collection(db, "messages"), {
           roomId: dmRoomId,
           uid: currentUser.uid,
