@@ -755,6 +755,8 @@
     let customRoomsMap = {};
     let friendDocs = [];
     let roomInvites = [];
+    let unreadRooms = new Set();
+    let initializedUnreadListener = false;
 
     // Per-room Moderation State
     let isRoomLocked = false;
@@ -1516,6 +1518,8 @@
         currentUser = user;
         isInitialChatLoad = true;
         isGlobalAdmin = isEmailGlobalAdmin(user.email);
+        unreadRooms.clear();
+        initializedUnreadListener = false;
 
         const googleFallbackName = (user.displayName || user.email.split("@")[0]).slice(0, 50);
         const localSavedName = localStorage.getItem(`chat_name_${user.uid}`);
@@ -1562,6 +1566,8 @@
         currentAvatarUrl = "";
         hasCustomName = false;
         isGlobalAdmin = false;
+        unreadRooms.clear();
+        initializedUnreadListener = false;
         connectingScreen.classList.add("hidden");
         workspaceWrapper.classList.add("hidden");
         workspaceWrapper.classList.remove("flex");
@@ -1575,6 +1581,7 @@
     // =========================================================
     function switchRoom(roomId) {
       currentRoomId = roomId || "general";
+      unreadRooms.delete(currentRoomId);
       isInitialChatLoad = true;
       latestMessagesSnapshot = null;
       mutedUsersMap = {};
@@ -1588,6 +1595,7 @@
 
       updateRoomHeaderUI();
       renderRoomsSidebar();
+      renderFriendsSidebar();
 
       startRoomModerationListeners(currentRoomId);
       startSharedNotesListenerForRoom(currentRoomId);
@@ -1625,8 +1633,47 @@
     }
 
     // =========================================================
-    // SOCIAL: ROOMS, FRIENDS BY GMAIL, BLOCKING & ROOM INVITES
+    // SOCIAL: ROOMS, FRIENDS BY GMAIL, BLOCKING & UNREAD TRACKING
     // =========================================================
+    function startUnreadMessagesListener() {
+      const unreadQ = query(collection(db, "messages"), orderBy("createdAt", "desc"), limit(50));
+      const unsubUnread = onSnapshot(unreadQ, (snap) => {
+        if (!initializedUnreadListener) {
+          initializedUnreadListener = true;
+          return;
+        }
+
+        let changed = false;
+        snap.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            const data = change.doc.data();
+            const msgRoom = data.roomId || "general";
+            const isFromOther = currentUser && data.uid && data.uid !== currentUser.uid;
+
+            if (data.isWhisper && currentUser) {
+              const myNameLower = getActiveDisplayName().toLowerCase();
+              const isForMe =
+                data.whisperToUid === currentUser.uid ||
+                (data.whisperToName && data.whisperToName.toLowerCase() === myNameLower);
+              if (!isForMe) return;
+            }
+
+            if (isFromOther && msgRoom !== currentRoomId) {
+              unreadRooms.add(msgRoom);
+              changed = true;
+            }
+          }
+        });
+
+        if (changed) {
+          renderRoomsSidebar();
+          renderFriendsSidebar();
+        }
+      });
+
+      globalUnsubscribers.push(unsubUnread);
+    }
+
     function startSocialAndRoomsListeners() {
       const roomsQ = query(collection(db, "rooms"), where("members", "array-contains", currentUser.uid));
       const unsubRooms = onSnapshot(roomsQ, (snap) => {
@@ -1661,6 +1708,7 @@
       });
 
       globalUnsubscribers.push(unsubRooms, unsubFriends, unsubInvites);
+      startUnreadMessagesListener();
     }
 
     function renderRoomsSidebar() {
@@ -1673,6 +1721,7 @@
 
       allRooms.forEach((room) => {
         const isActive = room.id === currentRoomId;
+        const hasUnread = unreadRooms.has(room.id);
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = `w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium transition cursor-pointer ${
@@ -1683,7 +1732,9 @@
 
         const left = document.createElement("span");
         left.className = "truncate flex items-center gap-1.5";
-        left.innerHTML = `<span class="text-yellow-500 font-bold">#</span><span class="truncate">${escapeHTML(room.name)}</span>`;
+        left.innerHTML = hasUnread
+          ? `<span class="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_rgba(250,204,21,0.9)] shrink-0"></span><span class="truncate text-yellow-300 font-semibold">${escapeHTML(room.name)}</span>`
+          : `<span class="text-yellow-500 font-bold">#</span><span class="truncate">${escapeHTML(room.name)}</span>`;
         btn.appendChild(left);
 
         if (room.hostUid && currentUser && room.hostUid === currentUser.uid) {
@@ -1804,6 +1855,7 @@
         });
 
         for (const dmId of pairIds) {
+          unreadRooms.delete(dmId);
           await deleteDoc(doc(db, "rooms", dmId)).catch(() => {});
           const msgsSnap = await getDocs(query(collection(db, "messages"), where("roomId", "==", dmId))).catch(() => null);
           if (msgsSnap) {
@@ -1967,6 +2019,20 @@
         const isOnline = Boolean(liveUser?.online);
         if (isOnline) onlineFriendsCount++;
 
+        const targetUid = liveUser?.uid || storedUid;
+        const dmRoomObj = Object.values(customRoomsMap).find(
+          (r) => r.isDm && Array.isArray(r.members) && r.members.includes(currentUser.uid) && r.members.includes(targetUid)
+        );
+        const deterministicDmId = targetUid ? `dm_${[currentUser.uid, targetUid].sort().join("_")}` : null;
+        const hasUnreadDm = Boolean(
+          (dmRoomObj && unreadRooms.has(dmRoomObj.id)) ||
+          (deterministicDmId && unreadRooms.has(deterministicDmId))
+        );
+
+        const avatarRingClass = hasUnreadDm
+          ? "border-yellow-400 ring-2 ring-yellow-400/80 shadow-[0_0_10px_rgba(250,204,21,0.85)]"
+          : "border-zinc-700";
+
         const row = document.createElement("div");
         row.className = "flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-zinc-900 transition group";
 
@@ -1978,23 +2044,23 @@
           <div class="relative shrink-0">
             ${
               friendAvatar
-                ? `<img src="${escapeHTML(friendAvatar)}" class="w-6 h-6 rounded-full object-cover border border-zinc-700" />`
-                : `<span class="w-6 h-6 rounded-full bg-zinc-800 border border-zinc-700 text-[10px] font-bold text-yellow-500 flex items-center justify-center">${escapeHTML((friendName[0] || "?").toUpperCase())}</span>`
+                ? `<img src="${escapeHTML(friendAvatar)}" class="w-6 h-6 rounded-full object-cover border transition ${avatarRingClass}" />`
+                : `<span class="w-6 h-6 rounded-full bg-zinc-800 border text-[10px] font-bold text-yellow-500 flex items-center justify-center transition ${avatarRingClass}">${escapeHTML((friendName[0] || "?").toUpperCase())}</span>`
             }
             <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-zinc-950 ${isOnline ? "bg-emerald-400" : "bg-zinc-600"}"></span>
           </div>
           <div class="min-w-0">
-            <div class="text-xs font-medium text-zinc-200 truncate">${escapeHTML(friendName)}</div>
+            <div class="text-xs font-medium ${hasUnreadDm ? "text-yellow-300 font-semibold" : "text-zinc-200"} truncate">${escapeHTML(friendName)}</div>
             <div class="text-[10px] text-zinc-500 truncate">${isOnline ? "Online" : escapeHTML(friendEmail)}</div>
           </div>
         `;
-        info.onclick = () => openOrCreateDmWithFriend(friendEmail, liveUser?.uid || storedUid, friendName);
+        info.onclick = () => openOrCreateDmWithFriend(friendEmail, targetUid, friendName);
 
         const dmBtn = document.createElement("button");
         dmBtn.type = "button";
         dmBtn.textContent = "DM";
         dmBtn.className = "text-[10px] px-2 py-1 rounded-lg bg-zinc-900 group-hover:bg-yellow-600 group-hover:text-black text-zinc-400 border border-zinc-800 font-semibold transition cursor-pointer shrink-0";
-        dmBtn.onclick = () => openOrCreateDmWithFriend(friendEmail, liveUser?.uid || storedUid, friendName);
+        dmBtn.onclick = () => openOrCreateDmWithFriend(friendEmail, targetUid, friendName);
 
         row.appendChild(info);
         row.appendChild(dmBtn);
