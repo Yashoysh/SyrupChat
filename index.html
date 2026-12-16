@@ -232,6 +232,15 @@
 
           <!-- Accepted Friends List -->
           <div id="friends-list" class="space-y-1"></div>
+
+          <!-- Blocked Users List -->
+          <div id="blocked-section" class="hidden mt-4 pt-3 border-t border-zinc-800/80">
+            <div class="flex items-center justify-between px-2 mb-1.5">
+              <span class="text-[11px] font-bold text-red-400/90 uppercase tracking-wider">Blocked</span>
+              <span id="blocked-count-badge" class="text-[10px] text-zinc-500">0</span>
+            </div>
+            <div id="blocked-list" class="space-y-1"></div>
+          </div>
         </div>
       </div>
     </aside>
@@ -272,7 +281,7 @@
             </svg>
           </button>
 
-          <!-- Block User Button (Visible only inside DMs) -->
+          <!-- Block User Button (Visible only inside DMs with non-admins) -->
           <button id="block-dm-btn" type="button" title="Block user & delete DM"
             class="hidden text-xs px-2.5 py-1.5 rounded-lg bg-red-950/70 hover:bg-red-900 text-red-300 border border-red-800/70 font-semibold transition cursor-pointer shrink-0">
             Block
@@ -679,6 +688,9 @@
     const friendRequestsListEl = document.getElementById("friend-requests-list");
     const friendsListEl = document.getElementById("friends-list");
     const friendsOnlineBadge = document.getElementById("friends-online-badge");
+    const blockedSectionEl = document.getElementById("blocked-section");
+    const blockedCountBadge = document.getElementById("blocked-count-badge");
+    const blockedListEl = document.getElementById("blocked-list");
     const sidebarInvitesSection = document.getElementById("sidebar-invites-section");
     const sidebarInvitesList = document.getElementById("sidebar-invites-list");
 
@@ -1625,7 +1637,15 @@
 
       if (room.isDm) {
         invitePeopleBtn.classList.add("hidden");
-        blockDmBtn.classList.remove("hidden");
+        const otherUid = Array.isArray(room.members) && currentUser
+          ? room.members.find((u) => u !== currentUser.uid)
+          : null;
+        const otherEmail = otherUid ? knownUsers[otherUid]?.email : "";
+        if (isEmailGlobalAdmin(otherEmail)) {
+          blockDmBtn.classList.add("hidden");
+        } else {
+          blockDmBtn.classList.remove("hidden");
+        }
       } else {
         invitePeopleBtn.classList.remove("hidden");
         blockDmBtn.classList.add("hidden");
@@ -1840,8 +1860,17 @@
 
     async function blockUserAndDeleteDm(targetUid, targetEmail, targetName) {
       if (!currentUser) return;
-      const cleanEmail = (targetEmail || "").trim().toLowerCase();
+      const resolvedEmail = (
+        targetEmail ||
+        (targetUid && knownUsers[targetUid]?.email) ||
+        ""
+      ).trim().toLowerCase();
       const myEmail = (currentUser.email || "").toLowerCase();
+
+      if (isEmailGlobalAdmin(resolvedEmail)) {
+        showCommandNotice("Admin accounts cannot be blocked.");
+        return;
+      }
 
       try {
         const pairIds = new Set();
@@ -1864,22 +1893,22 @@
         }
 
         const existingFriend = friendDocs.find(
-          (f) => Array.isArray(f.emails) && cleanEmail && f.emails.includes(cleanEmail)
+          (f) => Array.isArray(f.emails) && resolvedEmail && f.emails.includes(resolvedEmail)
         );
         if (existingFriend) {
           await updateDoc(doc(db, "friends", existingFriend.id), {
             status: "blocked",
             blockedBy: currentUser.uid
           });
-        } else if (cleanEmail) {
+        } else if (resolvedEmail) {
           await addDoc(collection(db, "friends"), {
-            emails: [myEmail, cleanEmail],
+            emails: [myEmail, resolvedEmail],
             fromUid: currentUser.uid,
             fromEmail: myEmail,
             fromName: getActiveDisplayName(),
             toUid: targetUid || null,
-            toEmail: cleanEmail,
-            toName: targetName || cleanEmail.split("@")[0],
+            toEmail: resolvedEmail,
+            toName: targetName || resolvedEmail.split("@")[0],
             status: "blocked",
             blockedBy: currentUser.uid,
             createdAt: serverTimestamp()
@@ -1889,7 +1918,7 @@
         if (pairIds.has(currentRoomId)) {
           switchRoom("general");
         }
-        showCommandNotice(`Blocked ${targetName || cleanEmail} and deleted DM.`);
+        showCommandNotice(`Blocked ${targetName || resolvedEmail} and deleted DM.`);
       } catch (err) {
         console.error("Block failed:", err);
         showCommandNotice("Could not block user.");
@@ -2068,6 +2097,65 @@
       });
 
       friendsOnlineBadge.textContent = `${onlineFriendsCount}/${accepted.length}`;
+
+      // Blocked Users List (users blocked by currentUser)
+      const blockedByMe = friendDocs.filter(
+        (f) => f.status === "blocked" && f.blockedBy === currentUser.uid
+      );
+
+      if (blockedByMe.length === 0) {
+        blockedSectionEl.classList.add("hidden");
+        blockedListEl.innerHTML = "";
+        blockedCountBadge.textContent = "0";
+      } else {
+        blockedSectionEl.classList.remove("hidden");
+        blockedCountBadge.textContent = blockedByMe.length;
+        blockedListEl.innerHTML = "";
+
+        blockedByMe.forEach((f) => {
+          const isFromMe = f.fromEmail === myEmail;
+          const blockedEmail = isFromMe ? f.toEmail : f.fromEmail;
+          const storedUid = isFromMe ? f.toUid : f.fromUid;
+          const liveUser =
+            (storedUid && knownUsers[storedUid]) ||
+            Object.values(knownUsers).find((u) => (u.email || "").toLowerCase() === blockedEmail);
+
+          const blockedName =
+            liveUser?.name ||
+            (isFromMe ? f.toName : f.fromName) ||
+            blockedEmail.split("@")[0];
+          const blockedAvatar = liveUser?.avatar || "";
+
+          const row = document.createElement("div");
+          row.className = "flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-zinc-900/40 hover:bg-zinc-900 transition";
+
+          row.innerHTML = `
+            <div class="flex items-center gap-2 min-w-0 flex-1 opacity-75">
+              ${
+                blockedAvatar
+                  ? `<img src="${escapeHTML(blockedAvatar)}" class="w-6 h-6 rounded-full object-cover border border-red-900/70 grayscale shrink-0" />`
+                  : `<span class="w-6 h-6 rounded-full bg-zinc-800 border border-red-900/70 text-[10px] font-bold text-red-400 flex items-center justify-center shrink-0">${escapeHTML((blockedName[0] || "?").toUpperCase())}</span>`
+              }
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-zinc-400 truncate">${escapeHTML(blockedName)}</div>
+                <div class="text-[10px] text-zinc-600 truncate">${escapeHTML(blockedEmail)}</div>
+              </div>
+            </div>
+          `;
+
+          const unblockBtn = document.createElement("button");
+          unblockBtn.type = "button";
+          unblockBtn.textContent = "Unblock";
+          unblockBtn.className = "text-[10px] px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-700 font-semibold transition cursor-pointer shrink-0";
+          unblockBtn.onclick = async () => {
+            await deleteDoc(doc(db, "friends", f.id));
+            showCommandNotice(`Unblocked ${blockedName}.`);
+          };
+
+          row.appendChild(unblockBtn);
+          blockedListEl.appendChild(row);
+        });
+      }
     }
 
     function renderInvitesSidebar() {
@@ -2920,6 +3008,7 @@
           }
         });
         onlineCountEl.textContent = `${Math.max(1, activeCount)} online`;
+        updateRoomHeaderUI();
         renderFriendsSidebar();
       });
       globalUnsubscribers.push(unsubPres);
