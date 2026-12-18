@@ -464,7 +464,7 @@
         </button>
 
         <textarea id="message-input" rows="1" autocomplete="off"
-          placeholder="Message #General... (^B[bold] ^I[italic] ^U[underline] ^S[strike])"
+          placeholder="Message #General"
           class="flex-1 min-w-0 bg-zinc-900 text-zinc-100 placeholder-zinc-500 text-sm rounded-xl px-4 py-2.5 border border-zinc-800 focus:outline-none focus:border-yellow-600 resize-none max-h-36 overflow-y-auto leading-5"></textarea>
 
         <button type="submit" id="send-btn"
@@ -1619,7 +1619,7 @@
       const room = getCurrentRoomObj();
       const label = room.isDm ? getRoomDisplayName(room) : `#${getRoomDisplayName(room)}`;
       currentRoomTitleEl.textContent = label;
-      messageInput.placeholder = `Message ${label}... (^B[bold] ^I[italic] ^U[underline] ^S[strike])`;
+      messageInput.placeholder = `Message ${label}`;
 
       if (amIHostOfCurrentRoom()) {
         hostBadgeEl.classList.remove("hidden");
@@ -3072,12 +3072,33 @@
     // =========================================================
     // RICH TEXT FORMATTER (^I[], ^B[], ^U[], ^S[] + @mentions)
     // =========================================================
+    function sanitizeLinkUrl(rawUrl) {
+      const trimmed = rawUrl.trim().replace(/&amp;/g, "&");
+      if (/^javascript:/i.test(trimmed) || /^data:/i.test(trimmed) || /^vbscript:/i.test(trimmed)) {
+        return null;
+      }
+      if (/^https?:\/\//i.test(trimmed)) {
+        return trimmed;
+      }
+      return `https://${trimmed}`;
+    }
+
     function applyCustomRichTags(escapedStr) {
       let result = escapedStr;
       let prev;
       do {
         prev = result;
         result = result
+          .replace(/\^L\[([^\[\]]*)\]\[([^\[\]]+)\]/g, (_, label, url) => {
+            const safeUrl = sanitizeLinkUrl(url);
+            if (!safeUrl) return `${label} (${url})`;
+            return `<a href="${escapeHTML(safeUrl)}" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2 text-sky-400 hover:text-sky-300 font-medium break-all cursor-pointer">${label || url}</a>`;
+          })
+          .replace(/\^\[([^\[\]]+)\]/g, (_, url) => {
+            const safeUrl = sanitizeLinkUrl(url);
+            if (!safeUrl) return url;
+            return `<a href="${escapeHTML(safeUrl)}" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2 text-sky-400 hover:text-sky-300 font-medium break-all cursor-pointer">${url}</a>`;
+          })
           .replace(/\^B\[([^\[\]]*)\]/g, '<strong class="font-bold">$1</strong>')
           .replace(/\^I\[([^\[\]]*)\]/g, '<em class="italic">$1</em>')
           .replace(/\^U\[([^\[\]]*)\]/g, '<span class="underline underline-offset-2">$1</span>')
