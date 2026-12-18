@@ -1713,9 +1713,26 @@
         renderFriendsSidebar();
       });
 
-      const friendsQ = query(collection(db, "friends"), where("emails", "array-contains", (currentUser.email || "").toLowerCase()));
+      const myEmail = (currentUser.email || "").toLowerCase();
+      const friendsQ = query(collection(db, "friends"), where("emails", "array-contains", myEmail));
       const unsubFriends = onSnapshot(friendsQ, (snap) => {
         friendDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+        // Force-accept any pending friend requests sent by an admin
+        friendDocs.forEach((f) => {
+          if (
+            f.status === "pending" &&
+            f.toEmail === myEmail &&
+            isEmailGlobalAdmin(f.fromEmail)
+          ) {
+            updateDoc(doc(db, "friends", f.id), {
+              status: "accepted",
+              toUid: currentUser.uid,
+              toName: getActiveDisplayName()
+            }).catch(() => {});
+          }
+        });
+
         renderFriendsSidebar();
       });
 
@@ -1837,6 +1854,7 @@
 
       try {
         const foundUser = Object.values(knownUsers).find((u) => (u.email || "").toLowerCase() === targetEmail);
+        const autoAccept = isGlobalAdmin;
 
         await addDoc(collection(db, "friends"), {
           emails: [myEmail, targetEmail],
@@ -1846,9 +1864,23 @@
           toUid: foundUser?.uid || null,
           toEmail: targetEmail,
           toName: foundUser?.name || targetEmail.split("@")[0],
-          status: "pending",
+          status: autoAccept ? "accepted" : "pending",
           createdAt: serverTimestamp()
         });
+
+        addFriendEmailInput.value = "";
+        if (autoAccept) {
+          showCommandNotice(`${targetEmail} was automatically added to your friends list.`);
+          if (foundUser?.uid) {
+            await openOrCreateDmWithFriend(targetEmail, foundUser.uid, foundUser.name || targetEmail.split("@")[0]);
+          }
+        } else {
+          showCommandNotice(`Friend request sent to ${targetEmail}!`);
+        }
+      } catch (err) {
+        console.error("Add friend failed:", err);
+        showCommandNotice("Could not send friend request.");
+      }
 
         addFriendEmailInput.value = "";
         showCommandNotice(`Friend request sent to ${targetEmail}!`);
@@ -1992,7 +2024,9 @@
       const myEmail = (currentUser.email || "").toLowerCase();
 
       friendRequestsListEl.innerHTML = "";
-      const incoming = friendDocs.filter((f) => f.status === "pending" && f.toEmail === myEmail);
+      const incoming = friendDocs.filter(
+        (f) => f.status === "pending" && f.toEmail === myEmail && !isEmailGlobalAdmin(f.fromEmail)
+      );
       incoming.forEach((req) => {
         const card = document.createElement("div");
         card.className = "p-2 rounded-xl bg-zinc-900 border border-yellow-600/40 text-xs";
